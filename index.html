@@ -1,0 +1,1636 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>직접 그리는 QR 리더</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f6f7fb;
+      --card: #ffffff;
+      --text: #111827;
+      --muted: #6b7280;
+      --border: #d1d5db;
+      --accent: #2563eb;
+      --black: #111111;
+      --white: #ffffff;
+      --fixed: #eef2ff;
+      --unknown: #f9fafb;
+      --need: #fde68a;
+      --need-strong: #f59e0b;
+      --cell: 18px;
+      --gap: 1px;
+      --n: 21;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    main {
+      width: min(1100px, 100%);
+      margin: 0 auto;
+      padding: 18px 14px 28px;
+    }
+    h1 { margin: 0 0 8px; font-size: clamp(1.35rem, 4vw, 2rem); }
+    p { margin: 0 0 12px; }
+    .muted { color: var(--muted); }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 14px;
+      box-shadow: 0 6px 22px rgba(17, 24, 39, 0.06);
+      margin: 12px 0;
+    }
+    .controls {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(138px, 1fr));
+      gap: 10px;
+      align-items: end;
+    }
+    label { display: grid; gap: 5px; font-size: 0.92rem; font-weight: 650; }
+    label.inline {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      min-height: 42px;
+    }
+    select, input[type="range"], textarea, button {
+      font: inherit;
+    }
+    input[type="range"] { width: 100%; }
+    select, textarea {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: #fff;
+      color: var(--text);
+    }
+    select { padding: 9px 10px; }
+    button {
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--text);
+      border-radius: 10px;
+      padding: 10px 12px;
+      min-height: 42px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button.primary {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+    button:active { transform: translateY(1px); }
+    .button-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .grid-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+    .grid-toolbar .left, .grid-toolbar .right { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .coord {
+      min-height: 32px;
+      padding: 6px 9px;
+      border-radius: 999px;
+      background: #f3f4f6;
+      color: var(--muted);
+      font-size: 0.88rem;
+      font-weight: 700;
+    }
+    .grid-wrap {
+      overflow: auto;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      background: #e5e7eb;
+      padding: 10px;
+      width: 100%;
+      max-width: 100%;
+      max-height: min(70vh, 780px);
+      max-height: min(70svh, 780px);
+      min-height: 300px;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior: contain;
+    }
+    #grid {
+      display: grid;
+      grid-template-columns: repeat(var(--n), var(--cell));
+      grid-auto-rows: var(--cell);
+      width: max-content;
+      gap: var(--gap);
+      background: #9ca3af;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      cursor: crosshair;
+    }
+    .cell {
+      width: var(--cell);
+      height: var(--cell);
+      background: var(--white);
+      position: relative;
+    }
+    .cell.black { background: var(--black); }
+    .cell.unknown:not(.black):not(.fixed) {
+      background-color: var(--unknown);
+      background-image: radial-gradient(circle at center, rgba(156, 163, 175, 0.8) 0 10%, transparent 12%);
+      background-size: 100% 100%;
+    }
+    .cell.need:not(.black) { background-color: var(--need); }
+    .cell.need { outline: 2px solid var(--need-strong); outline-offset: -2px; z-index: 1; }
+    .cell.fixed:not(.black) { background: var(--fixed); }
+    .cell.fixed.black { background: #050505; }
+    .cell.fixed { box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.35); }
+    #grid.pan-mode { touch-action: pan-x pan-y; cursor: grab; }
+    #grid.pan-mode .cell { pointer-events: none; }
+    .status {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: #f3f4f6;
+      color: var(--muted);
+      white-space: pre-wrap;
+    }
+    .status.ok { background: #ecfdf5; color: #065f46; }
+    .status.err { background: #fef2f2; color: #991b1b; }
+    textarea {
+      width: 100%;
+      min-height: 112px;
+      padding: 10px;
+      resize: vertical;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.9rem;
+    }
+    #result { min-height: 92px; font-family: inherit; }
+    .details { font-size: 0.92rem; color: var(--muted); margin-top: 8px; white-space: pre-wrap; }
+    .link { display: inline-block; margin-top: 8px; font-weight: 800; color: var(--accent); }
+    .two-col { display: grid; grid-template-columns: 1fr; gap: 12px; }
+    @media (min-width: 840px) {
+      .two-col { grid-template-columns: 1.1fr 0.9fr; align-items: start; }
+    }
+
+    .assist {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border: 1px solid #e5e7eb;
+      border-radius: 12px;
+      background: #fff;
+    }
+    .meter {
+      height: 10px;
+      overflow: hidden;
+      border-radius: 999px;
+      background: #e5e7eb;
+      margin-bottom: 8px;
+    }
+    .meter > span {
+      display: block;
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 160ms ease;
+    }
+    .assist-text { color: var(--muted); font-size: 0.92rem; white-space: pre-wrap; }
+    .mini-note { color: var(--muted); font-size: 0.86rem; margin-top: 6px; }
+    @media (max-width: 640px) {
+      main { padding: 12px 8px 24px; }
+      .card { border-radius: 14px; padding: 10px; }
+      .button-row button, .grid-toolbar button { flex: 1 1 auto; padding-inline: 10px; }
+      .grid-wrap { max-height: 62vh; max-height: 62svh; min-height: 260px; padding: 8px; }
+      .controls { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      label.inline { grid-column: span 2; }
+    }
+    kbd {
+      border: 1px solid var(--border);
+      border-bottom-width: 2px;
+      border-radius: 6px;
+      padding: 1px 5px;
+      background: #fff;
+      font-size: 0.86em;
+    }
+  </style>
+</head>
+<body>
+<main>
+  <h1>직접 그리는 QR 리더</h1>
+  <p class="muted">카메라 없이 QR 코드를 칸 단위로 입력해서 읽는 단일 HTML 웹 앱입니다. QR 한 변의 칸 수는 <b>21, 25, 29…</b>처럼 4씩 늘어납니다.</p>
+
+  <section class="card">
+    <div class="controls">
+      <label>QR 버전 / 칸 수
+        <select id="version"></select>
+      </label>
+      <label>줌
+        <input id="zoom" type="range" min="2" max="32" value="18" />
+      </label>
+      <label>터치 동작
+        <select id="touchMode">
+          <option value="black" selected>검정 칠하기</option>
+          <option value="white">흰색 확인</option>
+          <option value="unknown">미지정으로 되돌리기</option>
+          <option value="toggle">첫 칸 기준 토글</option>
+          <option value="pan">판 이동 / 스크롤</option>
+        </select>
+      </label>
+      <label>입력 안내
+        <select id="guideMode">
+          <option value="smart" selected>추천 최소 칸</option>
+          <option value="format">형식 정보 먼저</option>
+          <option value="dataStart">데이터 시작부</option>
+          <option value="unknownData">모든 미확인 데이터</option>
+          <option value="off">끄기</option>
+        </select>
+      </label>
+      <label>예상 오류정정
+        <select id="guideEcl">
+          <option value="auto" selected>자동 / 형식 정보 우선</option>
+          <option value="L">L · 적음</option>
+          <option value="M">M · 보통</option>
+          <option value="Q">Q · 높음</option>
+          <option value="H">H · 매우 높음</option>
+        </select>
+      </label>
+      <label>하이라이트 양
+        <select id="guideBatch">
+          <option value="16">16 코드워드</option>
+          <option value="32" selected>32 코드워드</option>
+          <option value="64">64 코드워드</option>
+          <option value="128">128 코드워드</option>
+          <option value="99999">가능한 만큼</option>
+        </select>
+      </label>
+      <label class="inline"><input id="autoRead" type="checkbox" checked /> 충분하면 자동 읽기</label>
+      <label class="inline"><input id="lockFixed" type="checkbox" checked /> 고정 패턴 자동 채우기·잠금</label>
+      <button id="newGrid">판 새로 만들기</button>
+    </div>
+    <div class="button-row">
+      <button id="decode" class="primary">QR 읽기</button>
+      <button id="fitGrid">화면맞춤</button>
+      <button id="scrollNeed">하이라이트로 이동</button>
+      <button id="fillFixed">고정 패턴 다시 채우기</button>
+      <button id="markUnknownWhite">미지정→흰색 확인</button>
+      <button id="clear">지우기</button>
+      <button id="invert">흑백 반전</button>
+    </div>
+    <div class="assist">
+      <div class="meter"><span id="progressFill"></span></div>
+      <div id="assistText" class="assist-text"></div>
+    </div>
+    <div id="status" class="status">노란 칸은 먼저 확인하면 좋은 칸입니다. QR 원본에서 해당 칸이 검으면 “검정 칠하기”, 흰색이면 “흰색 확인”으로 표시하세요. 큰 QR은 “판 이동 / 스크롤” 모드와 화면맞춤을 함께 쓰면 편합니다.</div>
+  </section>
+
+  <section class="two-col">
+    <div class="card">
+      <div class="grid-toolbar">
+        <div class="left">
+          <button id="zoomOut" type="button">−</button>
+          <button id="zoomIn" type="button">＋</button>
+          <button id="toBottomRight" type="button">데이터 시작점</button>
+        </div>
+        <div id="coord" class="coord">행/열 -</div>
+      </div>
+      <div id="gridWrap" class="grid-wrap" aria-label="QR 입력판">
+        <div id="grid"></div>
+      </div>
+    </div>
+
+    <div>
+      <section class="card">
+        <h2 style="margin:0 0 10px;font-size:1.1rem">읽은 내용</h2>
+        <textarea id="result" readonly placeholder="QR 읽기 결과가 여기에 표시됩니다."></textarea>
+        <a id="openLink" class="link" hidden target="_blank" rel="noopener noreferrer">링크 열기</a>
+        <div id="details" class="details"></div>
+      </section>
+
+      <section class="card">
+        <h2 style="margin:0 0 10px;font-size:1.1rem">판 저장 / 불러오기</h2>
+        <p class="muted">행마다 <kbd>1</kbd>=검정, <kbd>0</kbd>=흰색 확인, <kbd>?</kbd>=미지정으로 저장합니다. <kbd>#</kbd>/<kbd>.</kbd> 형식도 불러올 수 있습니다.</p>
+        <textarea id="matrixText" placeholder="예: 111000...&#10;100010..."></textarea>
+        <div class="button-row">
+          <button id="exportMatrix">현재 판 내보내기</button>
+          <button id="importMatrix">텍스트 불러오기</button>
+        </div>
+      </section>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+  const grid = $('grid');
+  const gridWrap = $('gridWrap');
+  const statusBox = $('status');
+  const resultBox = $('result');
+  const detailsBox = $('details');
+  const openLink = $('openLink');
+  const assistText = $('assistText');
+  const progressFill = $('progressFill');
+  const coordBox = $('coord');
+
+  const ALIGNMENT_POS = [
+    [], [], [6,18], [6,22], [6,26], [6,30], [6,34], [6,22,38], [6,24,42], [6,26,46], [6,28,50],
+    [6,30,54], [6,32,58], [6,34,62], [6,26,46,66], [6,26,48,70], [6,26,50,74], [6,30,54,78],
+    [6,30,56,82], [6,30,58,86], [6,34,62,90], [6,28,50,72,94], [6,26,50,74,98],
+    [6,30,54,78,102], [6,28,54,80,106], [6,32,58,84,110], [6,30,58,86,114], [6,34,62,90,118],
+    [6,26,50,74,98,122], [6,30,54,78,102,126], [6,26,52,78,104,130], [6,30,56,82,108,134],
+    [6,34,60,86,112,138], [6,30,58,86,114,142], [6,34,62,90,118,146], [6,30,54,78,102,126,150],
+    [6,24,50,76,102,128,154], [6,28,54,80,106,132,158], [6,32,58,84,110,136,162],
+    [6,26,54,82,110,138,166], [6,30,58,86,114,142,170]
+  ];
+
+  const ECC_CODEWORDS_PER_BLOCK = {
+    L: [0,7,10,15,20,26,18,20,24,30,18,20,24,26,30,22,24,28,30,28,28,28,28,30,30,26,28,30,30,30,30,30,30,30,30,30,30,30,30,30,30],
+    M: [0,10,16,26,18,24,16,18,22,22,26,30,22,22,24,24,28,28,26,26,26,26,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28],
+    Q: [0,13,22,18,26,18,24,18,22,20,24,28,26,24,20,30,24,28,28,26,30,28,30,30,30,30,28,30,30,30,30,30,30,30,30,30,30,30,30,30,30],
+    H: [0,17,28,22,16,22,28,26,26,24,28,24,28,22,24,24,30,28,28,26,28,30,24,30,30,30,30,30,30,30,30,30,30,30,30,30,30,30,30,30,30]
+  };
+
+  const NUM_ERROR_CORRECTION_BLOCKS = {
+    L: [0,1,1,1,1,1,2,2,2,2,4,4,4,4,4,6,6,6,6,7,8,8,9,9,10,12,12,12,13,14,15,16,17,18,19,19,20,21,22,24,25],
+    M: [0,1,1,1,2,2,4,4,4,5,5,5,8,9,9,10,10,11,13,14,16,17,17,18,20,21,23,25,26,28,29,31,33,35,37,38,40,43,45,47,49],
+    Q: [0,1,1,2,2,4,4,6,6,8,8,8,10,12,16,12,17,16,18,21,20,23,23,25,27,29,34,34,35,38,40,43,45,48,51,53,56,59,62,65,68],
+    H: [0,1,1,2,4,4,4,5,6,8,8,11,11,16,16,18,16,19,21,25,25,25,34,30,32,35,37,40,42,45,48,51,54,57,60,63,66,70,74,77,81]
+  };
+
+  const FORMAT_TO_ECL = { 0: 'M', 1: 'L', 2: 'H', 3: 'Q' };
+  const ALPHA = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:';
+
+  const GF_EXP = new Array(512).fill(0);
+  const GF_LOG = new Array(256).fill(0);
+  (() => {
+    let x = 1;
+    for (let i = 0; i < 255; i++) {
+      GF_EXP[i] = x;
+      GF_LOG[x] = i;
+      x <<= 1;
+      if (x & 0x100) x ^= 0x11D;
+    }
+    for (let i = 255; i < 512; i++) GF_EXP[i] = GF_EXP[i - 255];
+  })();
+
+  let version = 1;
+  let n = 21;
+  let cells = new Uint8Array(n * n);
+  let knownCells = new Uint8Array(n * n);
+  let fixedValues = new Int8Array(n * n).fill(-1);
+  let guideSet = new Set();
+  let lastGuideList = [];
+  let autoTimer = null;
+  let isDrawing = false;
+  let paintValue = 1;
+  let paintKnown = 1;
+  const dataSeqCache = new Map();
+  const codewordModuleCache = new Map();
+
+  function versionToSize(v) { return 21 + 4 * (v - 1); }
+  function getVersion(size) {
+    if ((size - 17) % 4 !== 0) throw new Error('QR 한 변 칸 수는 21, 25, 29… 형식이어야 합니다.');
+    const v = (size - 17) / 4;
+    if (v < 1 || v > 40) throw new Error('지원하는 QR 버전은 1~40입니다.');
+    return v;
+  }
+  function idx(r, c) { return r * n + c; }
+  function inBounds(r, c, size = n) { return r >= 0 && r < size && c >= 0 && c < size; }
+  function lockFixed() { return $('lockFixed').checked; }
+
+  function setStatus(text, type = '') {
+    statusBox.textContent = text;
+    statusBox.className = 'status' + (type ? ' ' + type : '');
+  }
+
+  function getFormatBits(data) {
+    let rem = data;
+    for (let i = 0; i < 10; i++) rem = (rem << 1) ^ (((rem >>> 9) & 1) * 0x537);
+    return ((data << 10) | rem) ^ 0x5412;
+  }
+  function hamming(a, b) {
+    let x = a ^ b, c = 0;
+    while (x) { c += x & 1; x >>>= 1; }
+    return c;
+  }
+  function decodeFormatBits(bits) {
+    let best = null, bestDist = 99;
+    for (let e = 0; e < 4; e++) {
+      for (let mask = 0; mask < 8; mask++) {
+        const data = (e << 3) | mask;
+        const code = getFormatBits(data);
+        const d = hamming(bits, code);
+        if (d < bestDist) {
+          bestDist = d;
+          best = { ecl: FORMAT_TO_ECL[e], mask, dist: d };
+        }
+      }
+    }
+    return bestDist <= 3 ? best : null;
+  }
+  function readFormat(matrix) {
+    const size = matrix.length;
+    const coords1 = [];
+    for (let i = 0; i <= 5; i++) coords1.push([i, 8]);
+    coords1.push([7, 8], [8, 8], [8, 7]);
+    for (let i = 9; i <= 14; i++) coords1.push([8, 14 - i]);
+    let bits1 = 0;
+    coords1.forEach(([r, c], i) => { if (matrix[r][c]) bits1 |= 1 << i; });
+
+    const coords2 = [];
+    for (let i = 0; i <= 7; i++) coords2.push([8, size - 1 - i]);
+    for (let i = 8; i <= 14; i++) coords2.push([size - 15 + i, 8]);
+    let bits2 = 0;
+    coords2.forEach(([r, c], i) => { if (matrix[r][c]) bits2 |= 1 << i; });
+
+    const a = decodeFormatBits(bits1);
+    const b = decodeFormatBits(bits2);
+    if (a && (!b || a.dist <= b.dist)) return a;
+    if (b) return b;
+    return null;
+  }
+
+  function getVersionBits(v) {
+    let rem = v;
+    for (let i = 0; i < 12; i++) rem = (rem << 1) ^ (((rem >>> 11) & 1) * 0x1F25);
+    return (v << 12) | rem;
+  }
+
+  function buildFixedPattern(v) {
+    const size = versionToSize(v);
+    const out = new Int8Array(size * size).fill(-1);
+    const set = (r, c, val) => {
+      if (r >= 0 && r < size && c >= 0 && c < size) out[r * size + c] = val ? 1 : 0;
+    };
+    const drawFinder = (cx, cy) => {
+      for (let dy = -4; dy <= 4; dy++) {
+        for (let dx = -4; dx <= 4; dx++) {
+          const r = cy + dy, c = cx + dx;
+          if (r < 0 || r >= size || c < 0 || c >= size) continue;
+          const d = Math.max(Math.abs(dx), Math.abs(dy));
+          set(r, c, d !== 2 && d !== 4);
+        }
+      }
+    };
+    drawFinder(3, 3);
+    drawFinder(size - 4, 3);
+    drawFinder(3, size - 4);
+
+    for (let i = 8; i <= size - 9; i++) {
+      set(6, i, i % 2 === 0);
+      set(i, 6, i % 2 === 0);
+    }
+
+    const pos = ALIGNMENT_POS[v];
+    for (let yi = 0; yi < pos.length; yi++) {
+      for (let xi = 0; xi < pos.length; xi++) {
+        if ((xi === 0 && yi === 0) || (xi === pos.length - 1 && yi === 0) || (xi === 0 && yi === pos.length - 1)) continue;
+        const cx = pos[xi], cy = pos[yi];
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            const d = Math.max(Math.abs(dx), Math.abs(dy));
+            set(cy + dy, cx + dx, d !== 1);
+          }
+        }
+      }
+    }
+
+    set(size - 8, 8, 1); // dark module
+
+    if (v >= 7) {
+      const bits = getVersionBits(v);
+      for (let i = 0; i < 18; i++) {
+        const bit = ((bits >>> i) & 1) !== 0;
+        const a = size - 11 + (i % 3);
+        const b = Math.floor(i / 3);
+        set(b, a, bit);
+        set(a, b, bit);
+      }
+    }
+    return out;
+  }
+
+  function buildFunctionMap(v) {
+    const size = versionToSize(v);
+    const f = Array.from({ length: size }, () => Array(size).fill(false));
+    const mark = (r, c) => { if (r >= 0 && r < size && c >= 0 && c < size) f[r][c] = true; };
+    const drawFinder = (cx, cy) => {
+      for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) mark(cy + dy, cx + dx);
+    };
+    drawFinder(3, 3); drawFinder(size - 4, 3); drawFinder(3, size - 4);
+    for (let i = 0; i < size; i++) { mark(6, i); mark(i, 6); }
+
+    const pos = ALIGNMENT_POS[v];
+    for (let yi = 0; yi < pos.length; yi++) {
+      for (let xi = 0; xi < pos.length; xi++) {
+        if ((xi === 0 && yi === 0) || (xi === pos.length - 1 && yi === 0) || (xi === 0 && yi === pos.length - 1)) continue;
+        const cx = pos[xi], cy = pos[yi];
+        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) mark(cy + dy, cx + dx);
+      }
+    }
+
+    for (let i = 0; i <= 5; i++) mark(i, 8);
+    mark(7, 8); mark(8, 8); mark(8, 7);
+    for (let i = 9; i <= 14; i++) mark(8, 14 - i);
+    for (let i = 0; i <= 7; i++) mark(8, size - 1 - i);
+    for (let i = 8; i <= 14; i++) mark(size - 15 + i, 8);
+    mark(size - 8, 8);
+
+    if (v >= 7) {
+      for (let i = 0; i < 18; i++) {
+        const a = size - 11 + (i % 3), b = Math.floor(i / 3);
+        mark(b, a); mark(a, b);
+      }
+    }
+    return f;
+  }
+
+
+  function getFormatCoordSets(size) {
+    const coords1 = [];
+    for (let i = 0; i <= 5; i++) coords1.push([i, 8]);
+    coords1.push([7, 8], [8, 8], [8, 7]);
+    for (let i = 9; i <= 14; i++) coords1.push([8, 14 - i]);
+
+    const coords2 = [];
+    for (let i = 0; i <= 7; i++) coords2.push([8, size - 1 - i]);
+    for (let i = 8; i <= 14; i++) coords2.push([size - 15 + i, 8]);
+    return [coords1, coords2];
+  }
+
+  function readFormatKnown(matrix, known) {
+    const sets = getFormatCoordSets(matrix.length);
+    const copies = sets.map((coords) => {
+      let bits = 0, knownCount = 0;
+      coords.forEach(([r, c], i) => {
+        if (known[r][c]) knownCount++;
+        if (matrix[r][c]) bits |= 1 << i;
+      });
+      return { knownCount, bits, decoded: knownCount === 15 ? decodeFormatBits(bits) : null };
+    });
+    const decoded = copies
+      .map((copy, i) => copy.decoded ? { ...copy.decoded, copy: i + 1, knownCount: copy.knownCount } : null)
+      .filter(Boolean)
+      .sort((a, b) => a.dist - b.dist)[0] || null;
+    return { copies, decoded };
+  }
+
+  function getDataModuleSequence(v) {
+    if (dataSeqCache.has(v)) return dataSeqCache.get(v);
+    const size = versionToSize(v);
+    const func = buildFunctionMap(v);
+    const rawCodewords = Math.floor(getNumRawDataModules(v) / 8);
+    const seq = [];
+    let bitPos = 0;
+    let upward = true;
+    for (let right = size - 1; right >= 1; right -= 2) {
+      if (right === 6) right = 5;
+      for (let vert = 0; vert < size; vert++) {
+        const r = upward ? size - 1 - vert : vert;
+        for (let j = 0; j < 2; j++) {
+          const c = right - j;
+          if (!func[r][c]) {
+            const codeword = Math.floor(bitPos / 8);
+            if (codeword < rawCodewords) seq.push({ r, c, i: r * size + c, codeword, bit: bitPos % 8 });
+            bitPos++;
+          }
+        }
+      }
+      upward = !upward;
+    }
+    dataSeqCache.set(v, seq);
+    return seq;
+  }
+
+  function getCodewordModules(v) {
+    if (codewordModuleCache.has(v)) return codewordModuleCache.get(v);
+    const rawCodewords = Math.floor(getNumRawDataModules(v) / 8);
+    const modules = Array.from({ length: rawCodewords }, () => []);
+    for (const item of getDataModuleSequence(v)) modules[item.codeword].push(item.i);
+    codewordModuleCache.set(v, modules);
+    return modules;
+  }
+
+  function getBlockLayout(v, ecl) {
+    const raw = Math.floor(getNumRawDataModules(v) / 8);
+    const ec = ECC_CODEWORDS_PER_BLOCK[ecl][v];
+    const nb = NUM_ERROR_CORRECTION_BLOCKS[ecl][v];
+    const numShort = nb - (raw % nb);
+    const shortTotal = Math.floor(raw / nb);
+    const shortData = shortTotal - ec;
+    const blocks = Array.from({ length: nb }, (_, i) => ({
+      dataLen: shortData + (i < numShort ? 0 : 1),
+      totalLen: shortData + (i < numShort ? 0 : 1) + ec
+    }));
+    const dataRequired = blocks.reduce((sum, b) => sum + b.dataLen, 0);
+    return { raw, ec, nb, numShort, shortTotal, shortData, blocks, dataRequired };
+  }
+
+  function getCodewordAssignments(v, ecl) {
+    const layout = getBlockLayout(v, ecl);
+    const assignments = new Array(layout.raw);
+    let k = 0;
+    for (let i = 0; i < layout.shortData; i++) {
+      for (let b = 0; b < layout.nb; b++) assignments[k++] = { block: b, offset: i, kind: 'data' };
+    }
+    for (let b = layout.numShort; b < layout.nb; b++) {
+      assignments[k++] = { block: b, offset: layout.shortData, kind: 'data' };
+    }
+    for (let i = 0; i < layout.ec; i++) {
+      for (let b = 0; b < layout.nb; b++) assignments[k++] = { block: b, offset: layout.blocks[b].dataLen + i, kind: 'ec' };
+    }
+    return { layout, assignments };
+  }
+
+  function getKnownMatrixFromCells() {
+    const mat = [];
+    for (let r = 0; r < n; r++) {
+      const row = [];
+      for (let c = 0; c < n; c++) row.push(knownCells[idx(r, c)] === 1);
+      mat.push(row);
+    }
+    return mat;
+  }
+
+  function resolveGuideEcl(formatInfo) {
+    if (formatInfo?.decoded) return { ecl: formatInfo.decoded.ecl, source: 'format' };
+    const selected = $('guideEcl').value;
+    if (selected !== 'auto') return { ecl: selected, source: 'selected' };
+    return { ecl: 'L', source: 'conservative' };
+  }
+
+  function getCodewordKnownCounts(v) {
+    return getCodewordModules(v).map((mods) => mods.reduce((sum, i) => sum + (knownCells[i] ? 1 : 0), 0));
+  }
+
+  function computeCoverage(ecl) {
+    const { layout, assignments } = getCodewordAssignments(version, ecl);
+    const counts = getCodewordKnownCounts(version);
+    const complete = counts.map((count) => count === 8);
+    const blockStats = layout.blocks.map((b) => ({ dataLen: b.dataLen, totalLen: b.totalLen, complete: 0, need: b.dataLen, erasures: b.totalLen }));
+    for (let cw = 0; cw < assignments.length; cw++) {
+      const a = assignments[cw];
+      if (!a) continue;
+      if (complete[cw]) blockStats[a.block].complete++;
+    }
+    let cappedComplete = 0;
+    let required = 0;
+    let shortage = 0;
+    for (const st of blockStats) {
+      st.need = Math.max(0, st.dataLen - st.complete);
+      st.erasures = Math.max(0, st.totalLen - st.complete);
+      cappedComplete += Math.min(st.complete, st.dataLen);
+      required += st.dataLen;
+      shortage += st.need;
+    }
+    const knownModules = getDataModuleSequence(version).reduce((sum, item) => sum + (knownCells[item.i] ? 1 : 0), 0);
+    return {
+      ecl, layout, assignments, counts, complete, blockStats,
+      required, cappedComplete, shortage, knownModules,
+      totalDataModules: getDataModuleSequence(version).length,
+      progress: required ? cappedComplete / required : 0,
+      recoverable: shortage === 0
+    };
+  }
+
+  function uniqueFormatIndices() {
+    const seen = new Set();
+    const out = [];
+    for (const coords of getFormatCoordSets(n)) {
+      for (const [r, c] of coords) {
+        const i = idx(r, c);
+        if (!seen.has(i)) { seen.add(i); out.push(i); }
+      }
+    }
+    return out;
+  }
+
+  function chooseNeededCodewords(coverage, batchLimit) {
+    const queues = coverage.blockStats.map(() => []);
+    for (let cw = 0; cw < coverage.assignments.length; cw++) {
+      const a = coverage.assignments[cw];
+      if (!a || coverage.complete[cw]) continue;
+      queues[a.block].push({ cw, known: coverage.counts[cw], kind: a.kind });
+    }
+    queues.forEach((queue, block) => {
+      queue.sort((a, b) => (b.known - a.known) || ((a.kind === 'data' ? 0 : 1) - (b.kind === 'data' ? 0 : 1)) || (a.cw - b.cw));
+      queue.length = Math.min(queue.length, coverage.blockStats[block].need);
+    });
+    const selected = [];
+    while (selected.length < batchLimit) {
+      let added = false;
+      for (const queue of queues) {
+        if (selected.length >= batchLimit) break;
+        const item = queue.shift();
+        if (item) { selected.push(item.cw); added = true; }
+      }
+      if (!added) break;
+    }
+    return selected;
+  }
+
+  function buildGuide(formatInfo, coverage) {
+    const mode = $('guideMode').value;
+    const set = new Set();
+    const list = [];
+    const add = (i) => {
+      if (!set.has(i)) { set.add(i); list.push(i); }
+    };
+    if (mode === 'off') return { set, list, reason: 'off' };
+
+    if (mode === 'format' || (mode === 'smart' && $('guideEcl').value === 'auto' && !formatInfo.decoded)) {
+      for (const i of uniqueFormatIndices()) if (!knownCells[i]) add(i);
+      return { set, list, reason: 'format' };
+    }
+
+    const seq = getDataModuleSequence(version);
+    if (mode === 'unknownData') {
+      for (const item of seq) if (!knownCells[item.i]) add(item.i);
+      return { set, list, reason: 'unknownData' };
+    }
+
+    if (mode === 'dataStart') {
+      const maxCw = Number($('guideBatch').value);
+      for (const item of seq) if (item.codeword < maxCw && !knownCells[item.i]) add(item.i);
+      return { set, list, reason: 'dataStart' };
+    }
+
+    const batchLimit = Number($('guideBatch').value);
+    for (const cw of chooseNeededCodewords(coverage, batchLimit)) {
+      for (const i of getCodewordModules(version)[cw]) if (!knownCells[i]) add(i);
+    }
+    return { set, list, reason: 'needed' };
+  }
+
+  function refreshGridClasses() {
+    for (let i = 0; i < grid.children.length; i++) grid.children[i].className = classForCell(i);
+  }
+
+  function updateAssistAndGuide() {
+    const matrix = getMatrixFromCells();
+    const known = getKnownMatrixFromCells();
+    const formatInfo = readFormatKnown(matrix, known);
+    const guideEcl = resolveGuideEcl(formatInfo);
+    const coverage = computeCoverage(guideEcl.ecl);
+    const guide = buildGuide(formatInfo, coverage);
+    guideSet = guide.set;
+    lastGuideList = guide.list;
+
+    const pct = Math.max(0, Math.min(100, Math.round(coverage.progress * 100)));
+    progressFill.style.width = pct + '%';
+    const copy1 = formatInfo.copies[0].knownCount;
+    const copy2 = formatInfo.copies[1].knownCount;
+    const formatText = formatInfo.decoded
+      ? `형식 정보: ${formatInfo.decoded.ecl}, 마스크 ${formatInfo.decoded.mask} (복사본 ${formatInfo.decoded.copy}, 보정거리 ${formatInfo.decoded.dist})`
+      : `형식 정보: ${copy1}/15, ${copy2}/15 입력됨`;
+    const eclText = guideEcl.source === 'format'
+      ? '형식 정보 기준'
+      : guideEcl.source === 'selected'
+        ? '사용자 선택 기준'
+        : '보수적으로 L 기준 · 형식 정보를 먼저 채우면 더 정확해집니다';
+    const reasonText = guide.reason === 'format'
+      ? '노란 칸: 오류정정등급/마스크를 알아내는 형식 정보'
+      : guide.reason === 'dataStart'
+        ? '노란 칸: QR 데이터가 시작되는 코드워드'
+        : guide.reason === 'unknownData'
+          ? '노란 칸: 아직 확인하지 않은 데이터 칸 전체'
+          : guide.reason === 'off'
+            ? '하이라이트 꺼짐'
+            : '노란 칸: 오류정정으로 복구 가능해지기 위해 우선 완성할 코드워드';
+    const enough = coverage.recoverable ? '이론상 미지정 코드워드를 오류정정으로 복구할 만큼 입력되었습니다. 자동 읽기가 곧 시도됩니다.' : `부족 코드워드: ${coverage.shortage}개`;
+    assistText.textContent = `${formatText}\n진행률: ${coverage.cappedComplete}/${coverage.required} 코드워드 (${pct}%) · 데이터 칸 ${coverage.knownModules}/${coverage.totalDataModules} 확인\n기준: 오류정정 ${coverage.ecl} (${eclText}) · ${enough}\n${reasonText} · 현재 표시 ${guide.list.length}칸`;
+    refreshGridClasses();
+    return { formatInfo, coverage, guide };
+  }
+
+  function scheduleAfterInput(runAuto = true) {
+    updateAssistAndGuide();
+    if (!runAuto || !$('autoRead').checked) return;
+    clearTimeout(autoTimer);
+    autoTimer = setTimeout(() => attemptDecode({ silent: true }), 360);
+  }
+
+  function maskBit(mask, r, c) {
+    switch (mask) {
+      case 0: return (r + c) % 2 === 0;
+      case 1: return r % 2 === 0;
+      case 2: return c % 3 === 0;
+      case 3: return (r + c) % 3 === 0;
+      case 4: return (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0;
+      case 5: return ((r * c) % 2 + (r * c) % 3) === 0;
+      case 6: return (((r * c) % 2 + (r * c) % 3) % 2) === 0;
+      case 7: return (((r + c) % 2 + (r * c) % 3) % 2) === 0;
+      default: throw new Error('잘못된 마스크 번호입니다.');
+    }
+  }
+
+  function getNumRawDataModules(v) {
+    let result = (16 * v + 128) * v + 64;
+    if (v >= 2) {
+      const numAlign = Math.floor(v / 7) + 2;
+      result -= (25 * numAlign - 10) * numAlign - 55;
+      if (v >= 7) result -= 36;
+    }
+    return result;
+  }
+
+  function readCodewords(matrix, mask) {
+    const size = matrix.length;
+    const v = getVersion(size);
+    const func = buildFunctionMap(v);
+    const bits = [];
+    let upward = true;
+    for (let right = size - 1; right >= 1; right -= 2) {
+      if (right === 6) right = 5;
+      for (let vert = 0; vert < size; vert++) {
+        const r = upward ? size - 1 - vert : vert;
+        for (let j = 0; j < 2; j++) {
+          const c = right - j;
+          if (!func[r][c]) {
+            let bit = !!matrix[r][c];
+            if (maskBit(mask, r, c)) bit = !bit;
+            bits.push(bit ? 1 : 0);
+          }
+        }
+      }
+      upward = !upward;
+    }
+    const bytes = [];
+    for (let i = 0; i + 7 < bits.length; i += 8) {
+      let b = 0;
+      for (let j = 0; j < 8; j++) b = (b << 1) | bits[i + j];
+      bytes.push(b);
+    }
+    return bytes;
+  }
+
+
+  function readCodewordsDetailed(matrix, known, mask) {
+    const size = matrix.length;
+    const v = getVersion(size);
+    const func = buildFunctionMap(v);
+    const bits = [];
+    const bitKnown = [];
+    let upward = true;
+    for (let right = size - 1; right >= 1; right -= 2) {
+      if (right === 6) right = 5;
+      for (let vert = 0; vert < size; vert++) {
+        const r = upward ? size - 1 - vert : vert;
+        for (let j = 0; j < 2; j++) {
+          const c = right - j;
+          if (!func[r][c]) {
+            let bit = !!matrix[r][c];
+            if (maskBit(mask, r, c)) bit = !bit;
+            bits.push(bit ? 1 : 0);
+            bitKnown.push(!!known[r][c]);
+          }
+        }
+      }
+      upward = !upward;
+    }
+    const bytes = [];
+    const erasures = [];
+    for (let i = 0; i + 7 < bits.length; i += 8) {
+      let b = 0;
+      let knownByte = true;
+      for (let j = 0; j < 8; j++) {
+        b = (b << 1) | bits[i + j];
+        knownByte = knownByte && bitKnown[i + j];
+      }
+      if (!knownByte) erasures.push(bytes.length);
+      bytes.push(b);
+    }
+    return { bytes, erasures };
+  }
+
+  function gfMul(a, b) { return a && b ? GF_EXP[GF_LOG[a] + GF_LOG[b]] : 0; }
+  function gfDiv(a, b) {
+    if (b === 0) throw new Error('Reed-Solomon 0 나눗셈 오류');
+    return a ? GF_EXP[(GF_LOG[a] + 255 - GF_LOG[b]) % 255] : 0;
+  }
+  function gfPolyEvalAsc(poly, x) {
+    let y = 0;
+    for (let i = poly.length - 1; i >= 0; i--) y = gfMul(y, x) ^ poly[i];
+    return y;
+  }
+  function calcSyndromes(msg, nsym) {
+    const out = [];
+    for (let j = 0; j < nsym; j++) {
+      const x = GF_EXP[j];
+      let y = 0;
+      for (const b of msg) y = gfMul(y, x) ^ b;
+      out.push(y);
+    }
+    return out;
+  }
+  function berlekampMassey(synd) {
+    let C = [1], B = [1], L = 0, m = 1, b = 1;
+    for (let n = 0; n < synd.length; n++) {
+      let d = synd[n];
+      for (let i = 1; i <= L; i++) d ^= gfMul(C[i] || 0, synd[n - i]);
+      if (d !== 0) {
+        const T = C.slice();
+        const coef = gfDiv(d, b);
+        while (C.length < B.length + m) C.push(0);
+        for (let i = 0; i < B.length; i++) C[i + m] ^= gfMul(coef, B[i]);
+        if (2 * L <= n) { L = n + 1 - L; B = T; b = d; m = 1; }
+        else m++;
+      } else m++;
+    }
+    C.length = L + 1;
+    return C;
+  }
+  function findErrorPositions(locator, len) {
+    const pos = [];
+    for (let p = 0; p < len; p++) {
+      const exp = (255 - ((len - 1 - p) % 255)) % 255;
+      if (gfPolyEvalAsc(locator, GF_EXP[exp]) === 0) pos.push(p);
+    }
+    return pos;
+  }
+  function solveGF(A, b) {
+    const len = b.length;
+    const M = A.map((row, i) => row.slice().concat([b[i]]));
+    let row = 0;
+    for (let col = 0; col < len && row < len; col++) {
+      let pivot = row;
+      while (pivot < len && M[pivot][col] === 0) pivot++;
+      if (pivot === len) continue;
+      [M[row], M[pivot]] = [M[pivot], M[row]];
+      const inv = gfDiv(1, M[row][col]);
+      for (let c = col; c <= len; c++) M[row][c] = gfMul(M[row][c], inv);
+      for (let r = 0; r < len; r++) {
+        if (r !== row && M[r][col] !== 0) {
+          const factor = M[r][col];
+          for (let c = col; c <= len; c++) M[r][c] ^= gfMul(factor, M[row][c]);
+        }
+      }
+      row++;
+    }
+    if (row < len) throw new Error('오류정정 계산이 불안정합니다.');
+    return M.map((r) => r[len]);
+  }
+  function rsCorrectBlock(bytes, ecLen) {
+    const msg = bytes.slice();
+    const synd = calcSyndromes(msg, ecLen);
+    if (synd.every((x) => x === 0)) return { bytes: msg, errors: 0 };
+    const locator = berlekampMassey(synd);
+    const t = locator.length - 1;
+    if (t * 2 > ecLen) throw new Error('오류가 QR 오류정정 한도를 넘었습니다.');
+    const pos = findErrorPositions(locator, msg.length);
+    if (pos.length !== t) throw new Error('오류 위치를 찾지 못했습니다.');
+
+    const A = [];
+    for (let j = 0; j < t; j++) {
+      A[j] = [];
+      for (let i = 0; i < t; i++) {
+        A[j][i] = j === 0 ? 1 : GF_EXP[(j * (msg.length - 1 - pos[i])) % 255];
+      }
+    }
+    const magnitudes = solveGF(A, synd.slice(0, t));
+    for (let i = 0; i < t; i++) msg[pos[i]] ^= magnitudes[i];
+    const check = calcSyndromes(msg, ecLen);
+    if (!check.every((x) => x === 0)) throw new Error('오류정정 검증에 실패했습니다.');
+    return { bytes: msg, errors: t };
+  }
+
+
+  function rsCorrectBlockWithErasures(bytes, ecLen, erasures) {
+    const unique = Array.from(new Set(erasures || [])).sort((a, b) => a - b);
+    if (unique.length === 0) {
+      const corrected = rsCorrectBlock(bytes, ecLen);
+      return { bytes: corrected.bytes, errors: corrected.errors, erasures: 0 };
+    }
+    if (unique.length > ecLen) throw new Error(`아직 미입력 코드워드가 많습니다. 블록 내 미입력 ${unique.length}개 / 복구 가능 ${ecLen}개`);
+    const msg = bytes.slice();
+    const synd = calcSyndromes(msg, ecLen);
+    if (synd.every((x) => x === 0)) return { bytes: msg, errors: 0, erasures: unique.length };
+
+    const t = unique.length;
+    const A = [];
+    for (let j = 0; j < t; j++) {
+      A[j] = [];
+      for (let i = 0; i < t; i++) {
+        A[j][i] = j === 0 ? 1 : GF_EXP[(j * (msg.length - 1 - unique[i])) % 255];
+      }
+    }
+    const magnitudes = solveGF(A, synd.slice(0, t));
+    for (let i = 0; i < t; i++) msg[unique[i]] ^= magnitudes[i];
+    const check = calcSyndromes(msg, ecLen);
+    if (!check.every((x) => x === 0)) throw new Error('미입력 칸 복구 검증에 실패했습니다. 일부 칸이 잘못 입력되었을 수 있습니다.');
+    return { bytes: msg, errors: 0, erasures: unique.length };
+  }
+
+  function splitBlocks(codewords, v, ecl) {
+    const raw = Math.floor(getNumRawDataModules(v) / 8);
+    const ec = ECC_CODEWORDS_PER_BLOCK[ecl][v];
+    const nb = NUM_ERROR_CORRECTION_BLOCKS[ecl][v];
+    const numShort = nb - (raw % nb);
+    const shortTotal = Math.floor(raw / nb);
+    const shortData = shortTotal - ec;
+    const blocks = Array.from({ length: nb }, (_, i) => ({
+      dataLen: shortData + (i < numShort ? 0 : 1),
+      bytes: new Array(shortData + (i < numShort ? 0 : 1) + ec)
+    }));
+    let k = 0;
+    for (let i = 0; i < shortData; i++) for (let b = 0; b < nb; b++) blocks[b].bytes[i] = codewords[k++];
+    for (let b = numShort; b < nb; b++) blocks[b].bytes[shortData] = codewords[k++];
+    for (let i = 0; i < ec; i++) for (let b = 0; b < nb; b++) blocks[b].bytes[blocks[b].dataLen + i] = codewords[k++];
+    return { blocks, ec };
+  }
+
+  function splitBlocksWithErasures(codewords, erasures, v, ecl) {
+    const erasureSet = new Set(erasures || []);
+    const raw = Math.floor(getNumRawDataModules(v) / 8);
+    const ec = ECC_CODEWORDS_PER_BLOCK[ecl][v];
+    const nb = NUM_ERROR_CORRECTION_BLOCKS[ecl][v];
+    const numShort = nb - (raw % nb);
+    const shortTotal = Math.floor(raw / nb);
+    const shortData = shortTotal - ec;
+    const blocks = Array.from({ length: nb }, (_, i) => ({
+      dataLen: shortData + (i < numShort ? 0 : 1),
+      bytes: new Array(shortData + (i < numShort ? 0 : 1) + ec),
+      erasures: []
+    }));
+    let k = 0;
+    const put = (b, off) => {
+      blocks[b].bytes[off] = codewords[k];
+      if (erasureSet.has(k)) blocks[b].erasures.push(off);
+      k++;
+    };
+    for (let i = 0; i < shortData; i++) for (let b = 0; b < nb; b++) put(b, i);
+    for (let b = numShort; b < nb; b++) put(b, shortData);
+    for (let i = 0; i < ec; i++) for (let b = 0; b < nb; b++) put(b, blocks[b].dataLen + i);
+    return { blocks, ec };
+  }
+
+  function deinterleaveAndCorrect(codewords, v, ecl) {
+    const { blocks, ec } = splitBlocks(codewords, v, ecl);
+    let errors = 0;
+    const data = [];
+    for (const block of blocks) {
+      const corrected = rsCorrectBlock(block.bytes, ec);
+      errors += corrected.errors;
+      data.push(...corrected.bytes.slice(0, block.dataLen));
+    }
+    return { data, errors };
+  }
+
+  function deinterleaveAndCorrectWithErasures(codewords, erasures, v, ecl) {
+    const { blocks, ec } = splitBlocksWithErasures(codewords, erasures, v, ecl);
+    let errors = 0;
+    let recoveredErasures = 0;
+    const data = [];
+    for (const block of blocks) {
+      const corrected = rsCorrectBlockWithErasures(block.bytes, ec, block.erasures);
+      errors += corrected.errors || 0;
+      recoveredErasures += corrected.erasures || 0;
+      data.push(...corrected.bytes.slice(0, block.dataLen));
+    }
+    return { data, errors, recoveredErasures };
+  }
+
+  class BitReader {
+    constructor(bytes) { this.bytes = bytes; this.pos = 0; }
+    get available() { return this.bytes.length * 8 - this.pos; }
+    read(count) {
+      if (count < 0 || count > 31 || this.available < count) throw new Error('데이터 비트가 부족합니다.');
+      let val = 0;
+      for (let i = 0; i < count; i++) {
+        const byte = this.bytes[this.pos >>> 3];
+        const bit = (byte >> (7 - (this.pos & 7))) & 1;
+        val = (val << 1) | bit;
+        this.pos++;
+      }
+      return val;
+    }
+  }
+  function charCountBits(mode, v) {
+    const group = v <= 9 ? 0 : v <= 26 ? 1 : 2;
+    const table = { 1: [10,12,14], 2: [9,11,13], 4: [8,16,16], 8: [8,10,12] };
+    return table[mode]?.[group];
+  }
+  function decodeBytes(bytes, encoding) {
+    try { return new TextDecoder(encoding || 'utf-8', { fatal: false }).decode(new Uint8Array(bytes)); }
+    catch (_) { return bytes.map((b) => String.fromCharCode(b)).join(''); }
+  }
+  function chunksToText(chunks) {
+    let text = '';
+    for (const ch of chunks) {
+      if (ch.type === 'text') text += ch.value;
+      else if (ch.type === 'bytes') text += decodeBytes(ch.bytes, ch.encoding);
+    }
+    return text;
+  }
+  function decodeData(data, v) {
+    const br = new BitReader(data);
+    const chunks = [];
+    let encoding = 'utf-8';
+    while (br.available >= 4) {
+      const mode = br.read(4);
+      if (mode === 0) break;
+      if (mode === 7) {
+        const first = br.read(8);
+        let eci;
+        if ((first & 0x80) === 0) eci = first & 0x7F;
+        else if ((first & 0xC0) === 0x80) eci = ((first & 0x3F) << 8) | br.read(8);
+        else if ((first & 0xE0) === 0xC0) eci = ((first & 0x1F) << 16) | br.read(16);
+        else throw new Error('잘못된 ECI 값입니다.');
+        encoding = eci === 26 ? 'utf-8' : eci === 3 ? 'iso-8859-1' : eci === 20 ? 'shift_jis' : 'utf-8';
+        continue;
+      }
+      if (mode === 3) { br.read(16); continue; } // structured append
+      if (mode === 5 || mode === 9) continue; // FNC1 markers
+      const countBits = charCountBits(mode, v);
+      if (!countBits) throw new Error('지원하지 않는 QR 데이터 모드입니다: ' + mode);
+      const count = br.read(countBits);
+
+      if (mode === 1) {
+        let s = '', left = count;
+        while (left >= 3) { s += String(br.read(10)).padStart(3, '0'); left -= 3; }
+        if (left === 2) s += String(br.read(7)).padStart(2, '0');
+        else if (left === 1) s += String(br.read(4));
+        chunks.push({ type: 'text', value: s });
+      } else if (mode === 2) {
+        let s = '', left = count;
+        while (left >= 2) {
+          const val = br.read(11);
+          s += ALPHA[Math.floor(val / 45)] + ALPHA[val % 45];
+          left -= 2;
+        }
+        if (left === 1) s += ALPHA[br.read(6)];
+        chunks.push({ type: 'text', value: s });
+      } else if (mode === 4) {
+        const bytes = [];
+        for (let i = 0; i < count; i++) bytes.push(br.read(8));
+        chunks.push({ type: 'bytes', bytes, encoding });
+      } else if (mode === 8) {
+        const bytes = [];
+        for (let i = 0; i < count; i++) {
+          const val = br.read(13);
+          const msb = Math.floor(val / 0xC0), lsb = val % 0xC0;
+          const intermediate = (msb << 8) | lsb;
+          const sjis = intermediate + (intermediate < 0x1F00 ? 0x8140 : 0xC140);
+          bytes.push((sjis >>> 8) & 255, sjis & 255);
+        }
+        chunks.push({ type: 'bytes', bytes, encoding: 'shift_jis' });
+      }
+    }
+    if (chunks.length === 0) throw new Error('데이터 세그먼트를 찾지 못했습니다.');
+    return { text: chunksToText(chunks), chunks, bitsUsed: br.pos };
+  }
+
+  function rotateMatrix(mat) {
+    const size = mat.length;
+    const out = Array.from({ length: size }, () => Array(size).fill(false));
+    for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) out[c][size - 1 - r] = mat[r][c];
+    return out;
+  }
+  function decodeMatrix(matrix) {
+    let mat = matrix.map((row) => row.slice());
+    const errorsSeen = [];
+    for (let rot = 0; rot < 4; rot++) {
+      const size = mat.length;
+      const v = getVersion(size);
+      const format = readFormat(mat);
+      const candidates = [];
+      if (format) candidates.push({ ecl: format.ecl, mask: format.mask, source: 'format', formatDist: format.dist });
+      for (const ecl of ['L', 'M', 'Q', 'H']) {
+        for (let mask = 0; mask < 8; mask++) candidates.push({ ecl, mask, source: 'bruteforce', formatDist: null });
+      }
+      const seen = new Set();
+      for (const cand of candidates) {
+        const key = cand.ecl + ',' + cand.mask;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        try {
+          const codewords = readCodewords(mat, cand.mask);
+          const { data, errors } = deinterleaveAndCorrect(codewords, v, cand.ecl);
+          const decoded = decodeData(data, v);
+          return {
+            text: decoded.text,
+            version: v,
+            size,
+            ecl: cand.ecl,
+            mask: cand.mask,
+            rotation: rot * 90,
+            source: cand.source,
+            formatDist: cand.formatDist,
+            correctedErrors: errors,
+            bitsUsed: decoded.bitsUsed
+          };
+        } catch (err) {
+          errorsSeen.push(err.message);
+        }
+      }
+      mat = rotateMatrix(mat);
+    }
+    const hint = errorsSeen.slice(0, 4).join(' / ');
+    throw new Error('디코딩하지 못했습니다. 버전, 칸 위치, 형식 정보, 또는 칠한 칸을 확인하세요.' + (hint ? '\n' + hint : ''));
+  }
+
+
+  function decodeMatrixWithKnown(matrix, known) {
+    let mat = matrix.map((row) => row.slice());
+    let knownMat = known.map((row) => row.slice());
+    const errorsSeen = [];
+    for (let rot = 0; rot < 4; rot++) {
+      const size = mat.length;
+      const v = getVersion(size);
+      const knownFormat = readFormatKnown(mat, knownMat).decoded;
+      const looseFormat = readFormat(mat);
+      const candidates = [];
+      if (knownFormat) candidates.push({ ecl: knownFormat.ecl, mask: knownFormat.mask, source: '입력한 형식 정보', formatDist: knownFormat.dist });
+      if (looseFormat) candidates.push({ ecl: looseFormat.ecl, mask: looseFormat.mask, source: '형식 정보 추정', formatDist: looseFormat.dist });
+      for (const ecl of ['L', 'M', 'Q', 'H']) {
+        for (let mask = 0; mask < 8; mask++) candidates.push({ ecl, mask, source: '자동 추정', formatDist: null });
+      }
+      const seen = new Set();
+      for (const cand of candidates) {
+        const key = cand.ecl + ',' + cand.mask;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        try {
+          const detailed = readCodewordsDetailed(mat, knownMat, cand.mask);
+          const { data, errors, recoveredErasures } = deinterleaveAndCorrectWithErasures(detailed.bytes, detailed.erasures, v, cand.ecl);
+          const decoded = decodeData(data, v);
+          return {
+            text: decoded.text,
+            version: v,
+            size,
+            ecl: cand.ecl,
+            mask: cand.mask,
+            rotation: rot * 90,
+            source: cand.source,
+            formatDist: cand.formatDist,
+            correctedErrors: errors,
+            recoveredErasures,
+            bitsUsed: decoded.bitsUsed,
+            mode: 'known'
+          };
+        } catch (err) {
+          errorsSeen.push(err.message);
+        }
+      }
+      mat = rotateMatrix(mat);
+      knownMat = rotateMatrix(knownMat);
+    }
+    const hint = Array.from(new Set(errorsSeen)).slice(0, 4).join(' / ');
+    throw new Error('아직 입력된 정보만으로는 읽지 못했습니다.' + (hint ? '\n' + hint : ''));
+  }
+
+  function applyFixedToCells() {
+    if (!lockFixed()) return;
+    for (let i = 0; i < fixedValues.length; i++) {
+      if (fixedValues[i] >= 0) {
+        cells[i] = fixedValues[i];
+        knownCells[i] = 1;
+      }
+    }
+  }
+  function applyGridSizing() {
+    const cell = Number($('zoom').value);
+    document.documentElement.style.setProperty('--n', n);
+    document.documentElement.style.setProperty('--cell', cell + 'px');
+    document.documentElement.style.setProperty('--gap', cell >= 7 ? '1px' : '0px');
+  }
+  function renderGrid() {
+    applyGridSizing();
+    grid.classList.toggle('pan-mode', $('touchMode').value === 'pan');
+    grid.innerHTML = '';
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < n * n; i++) {
+      const cell = document.createElement('div');
+      cell.className = classForCell(i);
+      cell.dataset.i = String(i);
+      frag.appendChild(cell);
+    }
+    grid.appendChild(frag);
+  }
+  function classForCell(i) {
+    let cls = 'cell';
+    if (cells[i]) cls += ' black';
+    if (lockFixed() && fixedValues[i] >= 0) cls += ' fixed';
+    if (!knownCells[i] && !(lockFixed() && fixedValues[i] >= 0)) cls += ' unknown';
+    if (guideSet.has(i)) cls += ' need';
+    return cls;
+  }
+  function updateCell(i) {
+    const el = grid.children[i];
+    if (el) el.className = classForCell(i);
+  }
+  function newGrid(keepCells = false) {
+    version = Number($('version').value);
+    n = versionToSize(version);
+    const oldCells = cells;
+    const oldKnown = knownCells;
+    const oldN = Math.sqrt(oldCells.length) || 0;
+    cells = new Uint8Array(n * n);
+    knownCells = new Uint8Array(n * n);
+    if (keepCells && oldN === n) {
+      cells.set(oldCells);
+      knownCells.set(oldKnown);
+    }
+    fixedValues = buildFixedPattern(version);
+    guideSet = new Set();
+    lastGuideList = [];
+    applyFixedToCells();
+    renderGrid();
+    scheduleAfterInput(false);
+    setStatus(`버전 ${version}, ${n}×${n} 판입니다. 노란 칸부터 원본 QR과 비교해 검정/흰색을 확인하세요. 형식 정보가 입력되면 최소 입력 안내가 더 정확해집니다.`);
+  }
+  function paintCell(i, val, known = 1) {
+    if (Number.isNaN(i) || i < 0 || i >= cells.length) return;
+    if (lockFixed() && fixedValues[i] >= 0) return;
+    if (!known) {
+      cells[i] = 0;
+      knownCells[i] = 0;
+    } else {
+      cells[i] = val ? 1 : 0;
+      knownCells[i] = 1;
+    }
+    updateCell(i);
+  }
+  function cellFromEvent(e) {
+    const el = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.cell');
+    if (!el || !grid.contains(el)) return null;
+    return Number(el.dataset.i);
+  }
+  function getMatrixFromCells() {
+    const mat = [];
+    for (let r = 0; r < n; r++) {
+      const row = [];
+      for (let c = 0; c < n; c++) row.push(cells[idx(r, c)] === 1);
+      mat.push(row);
+    }
+    return mat;
+  }
+  function exportMatrixText() {
+    const rows = [];
+    for (let r = 0; r < n; r++) {
+      let line = '';
+      for (let c = 0; c < n; c++) {
+        const i = idx(r, c);
+        line += knownCells[i] ? (cells[i] ? '1' : '0') : '?';
+      }
+      rows.push(line);
+    }
+    return rows.join('\n');
+  }
+  function parseMatrixText(text) {
+    const rawLines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const lines = rawLines.map((line) => Array.from(line.replace(/\s+/g, '')));
+    if (!lines.length) throw new Error('불러올 행렬 텍스트가 없습니다.');
+    const size = lines[0].length;
+    if (!lines.every((line) => line.length === size)) throw new Error('모든 줄의 길이가 같아야 합니다.');
+    if (lines.length !== size) throw new Error('QR 행렬은 정사각형이어야 합니다.');
+    const v = getVersion(size);
+    const parsed = new Uint8Array(size * size);
+    const parsedKnown = new Uint8Array(size * size);
+    const black = new Set(['1', '#', 'X', 'x', '■', '█', '●', '⬛']);
+    const white = new Set(['0', '.', '_', '-', '□', '·', '⬜']);
+    const unknown = new Set(['?', '？']);
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        const ch = lines[r][c];
+        const pos = r * size + c;
+        if (black.has(ch)) { parsed[pos] = 1; parsedKnown[pos] = 1; }
+        else if (white.has(ch)) { parsed[pos] = 0; parsedKnown[pos] = 1; }
+        else if (unknown.has(ch)) { parsed[pos] = 0; parsedKnown[pos] = 0; }
+        else throw new Error(`알 수 없는 문자: ${ch}`);
+      }
+    }
+    return { parsed, known: parsedKnown, version: v, size };
+  }
+
+  function initVersionOptions() {
+    const sel = $('version');
+    for (let v = 1; v <= 40; v++) {
+      const opt = document.createElement('option');
+      const size = versionToSize(v);
+      opt.value = String(v);
+      opt.textContent = `v${v} · ${size}×${size}`;
+      sel.appendChild(opt);
+    }
+    sel.value = '1';
+  }
+
+  function paintActionForCell(i) {
+    const mode = $('touchMode').value;
+    if (mode === 'white') return { val: 0, known: 1 };
+    if (mode === 'unknown') return { val: 0, known: 0 };
+    if (mode === 'toggle') return { val: knownCells[i] && cells[i] ? 0 : 1, known: 1 };
+    return { val: 1, known: 1 };
+  }
+
+  function updateCoord(i) {
+    if (i === null || Number.isNaN(i)) {
+      coordBox.textContent = '행/열 -';
+      return;
+    }
+    const r = Math.floor(i / n) + 1;
+    const c = (i % n) + 1;
+    coordBox.textContent = `행 ${r} / 열 ${c}`;
+  }
+
+  function scrollToIndex(i) {
+    const el = grid.children[i];
+    if (el) el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
+  }
+
+  function fitGridToScreen() {
+    const available = Math.max(120, gridWrap.clientWidth - 24);
+    let cell = Math.floor((available - (n - 1)) / n);
+    if (cell < 7) cell = Math.floor(available / n);
+    cell = Math.max(2, Math.min(32, cell));
+    $('zoom').value = String(cell);
+    applyGridSizing();
+    setStatus(`현재 화면 폭에 맞춰 ${cell}px 줌으로 조정했습니다. 세밀하게 입력할 때는 다시 확대하고 “판 이동 / 스크롤” 모드를 쓰세요.`, 'ok');
+  }
+
+  function changeZoom(delta) {
+    const z = Math.max(Number($('zoom').min), Math.min(Number($('zoom').max), Number($('zoom').value) + delta));
+    $('zoom').value = String(z);
+    applyGridSizing();
+  }
+
+  function displayDecoded(decoded, silent = false) {
+    resultBox.value = decoded.text;
+    const url = decoded.text.trim();
+    if (/^https?:\/\//i.test(url)) {
+      openLink.href = url;
+      openLink.hidden = false;
+    } else {
+      openLink.hidden = true;
+    }
+    const formatLine = decoded.source === 'format'
+      ? '판에서 읽음'
+      : decoded.source;
+    const modeLine = decoded.mode === 'known'
+      ? '확인한 칸 기준 · 미입력 코드워드는 오류정정으로 복구'
+      : '미지정 칸을 흰색으로 가정한 기존 방식';
+    detailsBox.textContent = `버전: ${decoded.version} (${decoded.size}×${decoded.size})\n오류정정등급: ${decoded.ecl}\n마스크: ${decoded.mask}\n회전 보정: ${decoded.rotation}°\n입력 판정: ${modeLine}\n형식 정보: ${formatLine}${decoded.formatDist !== null ? ` (해밍거리 ${decoded.formatDist})` : ''}\n정정한 코드워드 오류: ${decoded.correctedErrors || 0}\n복구한 미입력 코드워드: ${decoded.recoveredErasures || 0}`;
+    setStatus(silent ? '충분한 정보가 모여 QR을 자동으로 읽었습니다.' : 'QR을 읽었습니다.', 'ok');
+    if (navigator.vibrate) navigator.vibrate(35);
+  }
+
+  function attemptDecode({ silent = false } = {}) {
+    applyFixedToCells();
+    updateAssistAndGuide();
+    const matrix = getMatrixFromCells();
+    const known = getKnownMatrixFromCells();
+    let knownErr = null;
+    let looseErr = null;
+    try {
+      const decoded = decodeMatrixWithKnown(matrix, known);
+      displayDecoded(decoded, silent);
+      return true;
+    } catch (err) {
+      knownErr = err;
+    }
+    try {
+      const decoded = decodeMatrix(matrix);
+      decoded.mode = 'assumeWhite';
+      decoded.recoveredErasures = 0;
+      displayDecoded(decoded, silent);
+      return true;
+    } catch (err) {
+      looseErr = err;
+    }
+    if (!silent) {
+      resultBox.value = '';
+      detailsBox.textContent = '';
+      openLink.hidden = true;
+      setStatus(`${knownErr?.message || '입력한 칸 기준으로는 아직 읽지 못했습니다.'}\n\n미지정 칸을 흰색으로 가정한 시도도 실패했습니다:\n${looseErr?.message || ''}`, 'err');
+    }
+    return false;
+  }
+
+  grid.addEventListener('pointerdown', (e) => {
+    if ($('touchMode').value === 'pan') return;
+    const i = cellFromEvent(e);
+    if (i === null) return;
+    e.preventDefault();
+    isDrawing = true;
+    const action = paintActionForCell(i);
+    paintValue = action.val;
+    paintKnown = action.known;
+    grid.setPointerCapture?.(e.pointerId);
+    paintCell(i, paintValue, paintKnown);
+    updateCoord(i);
+  });
+  grid.addEventListener('pointermove', (e) => {
+    const i = cellFromEvent(e);
+    if (i !== null) updateCoord(i);
+    if (!isDrawing) return;
+    e.preventDefault();
+    if (i !== null) paintCell(i, paintValue, paintKnown);
+  });
+  const stopDrawing = () => {
+    if (!isDrawing) return;
+    isDrawing = false;
+    scheduleAfterInput(true);
+  };
+  grid.addEventListener('pointerup', stopDrawing);
+  grid.addEventListener('pointercancel', stopDrawing);
+  grid.addEventListener('pointerleave', () => updateCoord(null));
+
+  $('zoom').addEventListener('input', () => applyGridSizing());
+  $('zoomOut').addEventListener('click', () => changeZoom(-1));
+  $('zoomIn').addEventListener('click', () => changeZoom(1));
+  $('fitGrid').addEventListener('click', fitGridToScreen);
+  $('toBottomRight').addEventListener('click', () => {
+    const first = getDataModuleSequence(version)[0]?.i ?? idx(n - 1, n - 1);
+    scrollToIndex(first);
+  });
+  $('scrollNeed').addEventListener('click', () => {
+    if (lastGuideList.length) scrollToIndex(lastGuideList[0]);
+    else setStatus('현재 표시된 하이라이트 칸이 없습니다.', 'ok');
+  });
+  $('newGrid').addEventListener('click', () => newGrid(false));
+  $('version').addEventListener('change', () => newGrid(false));
+  $('touchMode').addEventListener('change', () => {
+    grid.classList.toggle('pan-mode', $('touchMode').value === 'pan');
+    setStatus($('touchMode').value === 'pan' ? '이제 한 손가락으로 판을 이동/스크롤할 수 있습니다. 입력하려면 터치 동작을 다시 검정 또는 흰색으로 바꾸세요.' : '입력 모드가 변경되었습니다.', 'ok');
+  });
+  for (const id of ['guideMode', 'guideEcl', 'guideBatch']) $(id).addEventListener('change', () => scheduleAfterInput(false));
+  $('autoRead').addEventListener('change', () => scheduleAfterInput($('autoRead').checked));
+  $('lockFixed').addEventListener('change', () => {
+    applyFixedToCells();
+    renderGrid();
+    scheduleAfterInput(false);
+  });
+  $('fillFixed').addEventListener('click', () => {
+    applyFixedToCells();
+    renderGrid();
+    scheduleAfterInput(false);
+    setStatus('고정 패턴을 다시 채웠습니다.', 'ok');
+  });
+  $('markUnknownWhite').addEventListener('click', () => {
+    for (let i = 0; i < cells.length; i++) {
+      if (lockFixed() && fixedValues[i] >= 0) continue;
+      if (!knownCells[i]) { knownCells[i] = 1; cells[i] = 0; }
+    }
+    renderGrid();
+    scheduleAfterInput(true);
+    setStatus('미지정 칸을 모두 흰색 확인으로 바꿨습니다. 원본 QR에서 검정인 칸이 남아 있으면 읽기에 실패할 수 있습니다.', 'ok');
+  });
+  $('clear').addEventListener('click', () => {
+    cells.fill(0);
+    knownCells.fill(0);
+    applyFixedToCells();
+    resultBox.value = '';
+    detailsBox.textContent = '';
+    openLink.hidden = true;
+    renderGrid();
+    scheduleAfterInput(false);
+    setStatus('판을 지웠습니다. 고정 패턴은 자동으로 다시 채웠습니다.', 'ok');
+  });
+  $('invert').addEventListener('click', () => {
+    for (let i = 0; i < cells.length; i++) {
+      if (lockFixed() && fixedValues[i] >= 0) continue;
+      if (!knownCells[i]) continue;
+      cells[i] ^= 1;
+    }
+    renderGrid();
+    scheduleAfterInput(true);
+    setStatus('확인된 칸의 흑백을 반전했습니다. 미지정 칸은 그대로 두었습니다.', 'ok');
+  });
+  $('decode').addEventListener('click', () => attemptDecode({ silent: false }));
+  $('exportMatrix').addEventListener('click', async () => {
+    const text = exportMatrixText();
+    $('matrixText').value = text;
+    try { await navigator.clipboard.writeText(text); setStatus('현재 판을 텍스트로 내보내고 클립보드에 복사했습니다.', 'ok'); }
+    catch (_) { setStatus('현재 판을 텍스트로 내보냈습니다. 필요하면 직접 복사하세요.', 'ok'); }
+  });
+  $('importMatrix').addEventListener('click', () => {
+    try {
+      const { parsed, known, version: v, size } = parseMatrixText($('matrixText').value);
+      version = v;
+      n = size;
+      $('version').value = String(v);
+      cells = parsed;
+      knownCells = known;
+      fixedValues = buildFixedPattern(version);
+      applyFixedToCells();
+      renderGrid();
+      scheduleAfterInput(true);
+      setStatus(`텍스트에서 ${size}×${size} 판을 불러왔습니다.`, 'ok');
+    } catch (err) {
+      setStatus(err.message, 'err');
+    }
+  });
+
+  initVersionOptions();
+  newGrid(false);
+})();
+</script>
+</body>
+</html>
